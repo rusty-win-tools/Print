@@ -9,15 +9,15 @@ public sealed partial class MainWindow
     private readonly ComboBox labelMode = Choice("Source", "Manual", "Merge CSV");
     private readonly TextBox manual = new()
     {
-        Header = "Labels · blank line between blocks", AcceptsReturn = true, MaxLength = 32768,
-        TextWrapping = TextWrapping.Wrap, MinHeight = 112, MaxHeight = 240
+        Header = "Label text", PlaceholderText = "Separate labels with a blank line.", AcceptsReturn = true, MaxLength = 32768,
+        TextWrapping = TextWrapping.Wrap, MinHeight = 136, MaxHeight = 260
     };
     private readonly TextBox template = new()
     {
         Header = "Merge template", AcceptsReturn = true, MaxLength = 4096,
-        TextWrapping = TextWrapping.Wrap, MinHeight = 96, MaxHeight = 240
+        TextWrapping = TextWrapping.Wrap, MinHeight = 112, MaxHeight = 260
     };
-    private readonly ComboBox header = new() { Header = "Column", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox header = new() { Header = "Column", PlaceholderText = "Choose a field", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock csvSummary = Note("Choose a UTF-8 CSV with unique column names.");
     private readonly ComboBox stock = new() { Header = "Sheet preset", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock measurements = Note("");
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
     private readonly NumberBox first = Number("First position", 1, 360, 1);
     private readonly NumberBox copies = Number("Copies each", 1, 2000, 1);
     private readonly NumberBox pointSize = Number("Type size (pt)", 6, 48, 12);
-    private readonly CheckBox centered = new() { Content = "Center text" };
+    private readonly CheckBox centered = new() { Content = "Center text", VerticalAlignment = VerticalAlignment.Bottom };
     private readonly CheckBox borders = new() { Content = "Print label borders" };
     private readonly CheckBox showGuides = new() { Content = "Preview guides", IsChecked = true };
     private JsonElement stocks;
@@ -44,21 +44,28 @@ public sealed partial class MainWindow
 
     private void BuildLabelControls()
     {
-        var merge = Column(csvSummary, ActionButton("Unload CSV", RemoveCsvAsync), header, ActionButton("Insert column", InsertColumnAsync), template,
+        var unload = ActionButton("Unload CSV", RemoveCsvAsync);
+        var insert = ActionButton("Insert column", InsertColumnAsync);
+        var merge = Column(csvSummary, FieldAction(header, insert), template, unload,
             Note("Use {Column} for a field. Double braces print as literal braces."));
         void Switch()
         {
             merge.Visibility = ShowIf(labelMode.SelectedIndex == 1);
             manual.Visibility = ShowIf(labelMode.SelectedIndex == 0);
+            unload.Visibility = ShowIf(header.Items.Count > 0);
+            insert.IsEnabled = header.SelectedIndex >= 0;
         }
+        header.SelectionChanged += (_, _) => Switch();
         labelMode.SelectionChanged += (_, _) => Switch();
         Switch();
+        var removePreset = ActionButton("Delete preset…", RemoveStockAsync);
+        removePreset.Visibility = Visibility.Collapsed;
         var dimensions = new Expander
         {
             Header = "Customize sheet",
-            Content = Column(labelPaper, Pair(columns, rows), Pair(across, down), Pair(left, top), Pair(pitchX, pitchY),
-                Note("All dimensions in mm. Pitch is the distance between label origins including any gap."),
-                presetName, ActionButton("Save new preset", SaveStockAsync), ActionButton("Delete preset…", RemoveStockAsync)),
+            Content = Column(labelPaper, Note("Dimensions are in mm. Pitch is the distance between label origins including any gap."),
+                RustyUi.Tiles(new[] { columns, rows, across, down, left, top, pitchX, pitchY }, 112, 2),
+                presetName, RustyUi.Toolbar(ActionButton("Save new preset", SaveStockAsync), removePreset)),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
         void Measure()
@@ -68,9 +75,11 @@ public sealed partial class MainWindow
             {
                 first.Maximum = count;
                 if (first.Value > count) first.Value = count;
-                first.Header = $"First position (1–{count})";
+                first.Header = $"First cell (1–{count})";
             }
-            measurements.Text = $"{labelPaper.SelectedItem} · {columns.Value} × {rows.Value} cells  ·  {across.Value:g5} × {down.Value:g5} mm";
+            measurements.Text = double.IsFinite(count) && double.IsFinite(across.Value) && double.IsFinite(down.Value)
+                ? $"{labelPaper.SelectedItem} · {columns.Value} × {rows.Value} cells · {across.Value:g5} × {down.Value:g5} mm"
+                : "Fill in the sheet dimensions to preview the labels.";
         }
         foreach (var box in new[] { columns, rows, across, down }) box.ValueChanged += (_, _) => Measure();
         labelPaper.SelectionChanged += (_, _) => Measure();
@@ -78,25 +87,27 @@ public sealed partial class MainWindow
         stock.SelectionChanged += (_, _) =>
         {
             if (stock.SelectedIndex >= 0 && stocks.ValueKind == JsonValueKind.Array)
-                ApplyStock(stocks[stock.SelectedIndex].GetProperty("sheet"));
+            {
+                var selected = stocks[stock.SelectedIndex];
+                removePreset.Visibility = ShowIf(selected.TryGetProperty("custom", out _));
+                ApplyStock(selected.GetProperty("sheet"));
+            }
         };
         showGuides.Click += async (_, _) =>
         {
             if (reviewedSettings == null) InvalidateProof();
             else await GuardAsync(() => SideAsync(side));
         };
-        labelControls.Children.Add(Heading("Compose labels"));
-        labelControls.Children.Add(labelMode);
-        labelControls.Children.Add(ActionButton("Open CSV…", OpenCsvAsync));
+        labelControls.Children.Add(FieldAction(labelMode, ActionButton("Open CSV…", OpenCsvAsync)));
         labelControls.Children.Add(manual);
         labelControls.Children.Add(merge);
+        labelControls.Children.Add(Heading("Sheet and placement"));
         labelControls.Children.Add(stock);
         labelControls.Children.Add(measurements);
         labelControls.Children.Add(dimensions);
-        labelControls.Children.Add(Pair(first, copies));
-        labelControls.Children.Add(Pair(pointSize, centered));
-        labelControls.Children.Add(borders);
-        labelControls.Children.Add(showGuides);
+        labelControls.Children.Add(RustyUi.Cells((first, 1), (copies, 1)));
+        labelControls.Children.Add(RustyUi.Cells((pointSize, 1), (centered, 1)));
+        labelControls.Children.Add(RustyUi.Toolbar(borders, showGuides));
         labelControls.Children.Add(Note("Blue guides are preview-only. Check alignment on plain paper before printing on stock."));
         Watch(labelMode, manual, template, labelPaper, columns, rows, across, down, left, top, pitchX, pitchY,
             first, copies, pointSize, centered, borders);

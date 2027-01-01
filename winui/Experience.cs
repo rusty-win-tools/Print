@@ -14,20 +14,21 @@ namespace RustyPreview;
 public sealed partial class MainWindow
 {
     private enum Desk { Pages, Booklet, Labels, Printers }
-    private readonly Grid station = new() { RowSpacing = 12 };
+    private readonly Grid station = new();
     private readonly ContentControl body = new()
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch,
         VerticalContentAlignment = VerticalAlignment.Stretch
     };
-    private readonly Grid sheets = new() { ColumnSpacing = 16 };
-    private readonly StackPanel documentControls = new() { Spacing = 12 };
-    private readonly StackPanel labelControls = new() { Spacing = 12 };
+    private Grid sheets = new();
+    private readonly StackPanel documentControls = new() { Spacing = 10 };
+    private readonly StackPanel labelControls = new() { Spacing = 10 };
     private readonly StackPanel pagesControls = new() { Spacing = 10 };
     private readonly StackPanel bookletControls = new() { Spacing = 6 };
-    private readonly ScrollViewer settingsScroll = new() { Padding = new(0, 0, 12, 12) };
-    private readonly ListView sources = new() { MaxHeight = 190, SelectionMode = ListViewSelectionMode.Single };
-    private readonly TextBlock sourceCount = Caption("No documents · add PDF or image files");
+    private readonly ScrollViewer settingsScroll = new() { Padding = new(14, 12, 18, 14), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private readonly ListView sources = new() { MaxHeight = 202, SelectionMode = ListViewSelectionMode.Single,
+        ItemContainerStyle = StyleFor("ResultItem"), Visibility = Visibility.Collapsed };
+    private readonly TextBlock sourceCount = RustyUi.Cell("No files", numeric: true, muted: true);
     private readonly TextBox range = new() { Header = "Page selection", PlaceholderText = "All pages", MaxLength = 1024 };
     private readonly ComboBox paper = Choice("Paper", "A4", "US Letter");
     private readonly ComboBox nup = Choice("Pages per side", "1", "2", "4");
@@ -38,11 +39,12 @@ public sealed partial class MainWindow
     private readonly TextBox pdfName = new() { Header = "New PDF name", Text = "Print layout", MaxLength = 120 };
     private readonly TextBlock printerName = Note("Select a printer in Printers & queue to print directly.");
     private readonly TextBlock stockSummary = Note("");
-    private readonly TextBlock legend = Note("");
-    private readonly TextBlock sideFiles = Note("");
-    private readonly Expander breakdown = new() { Header = "Source pages on this side", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBlock legend = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel sideFiles = new() { Spacing = 8 };
+    private readonly Button breakdown = new() { Content = "Sources" };
     private readonly TextBlock hint = Note("");
-    private readonly TextBlock step = Caption("");
+    private readonly TextBlock step = RustyUi.Cell("", numeric: true, muted: true);
+    private readonly TextBlock zoomValue = RustyUi.Cell("100%", numeric: true);
     private readonly TextBlock operation = Note("");
     private readonly TextBox jump = new() { Width = 54, MaxLength = 3, TextAlignment = TextAlignment.Center };
     private readonly Image proof = new() { Stretch = Stretch.Uniform };
@@ -51,12 +53,13 @@ public sealed partial class MainWindow
         HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
     };
-    private readonly StackPanel emptyProof = new()
+    private readonly ScrollViewer emptyProof = new()
     {
-        Spacing = 16, MaxWidth = 300, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
     };
+    private readonly StackPanel preparing = new() { Spacing = 10, MaxWidth = 360 };
     private readonly Grid proofControls = new() { RowSpacing = 8 };
-    private readonly Grid activity = new() { ColumnSpacing = 12, Visibility = Visibility.Collapsed };
+    private readonly Grid activity = new() { ColumnSpacing = 12, Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 10) };
     private readonly Button backSide = IconButton("\uE76B", "Previous side");
     private readonly Button nextSide = IconButton("\uE76C", "Next side");
     private Button cancelOutput = new();
@@ -71,7 +74,13 @@ public sealed partial class MainWindow
     private int proofVersion;
     private bool rendering;
 
-    private static TextBlock Note(string text) => new() { Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Note(string text)
+    {
+        var note = Caption(text);
+        note.TextWrapping = TextWrapping.Wrap;
+        note.TextTrimming = TextTrimming.None;
+        return note;
+    }
 
     private static StackPanel Column(params UIElement[] elements)
     {
@@ -88,25 +97,44 @@ public sealed partial class MainWindow
         return row;
     }
 
-    private static Grid Pair(FrameworkElement first, FrameworkElement second)
+    private static Grid FieldAction(FrameworkElement field, FrameworkElement action)
     {
-        var grid = new Grid { ColumnSpacing = 10 };
-        grid.ColumnDefinitions.Add(new());
-        grid.ColumnDefinitions.Add(new());
-        Grid.SetColumn(second, 1);
-        grid.Children.Add(first);
-        grid.Children.Add(second);
-        return grid;
+        action.VerticalAlignment = VerticalAlignment.Bottom;
+        var group = RustyUi.Cells((field, 1), (action, 1));
+        group.ColumnDefinitions[1].Width = GridLength.Auto;
+        return group;
+    }
+
+    private static Grid WorkArea(FrameworkElement rail, FrameworkElement work, double minRailWidth, double weight)
+    {
+        const double split = 704;
+        var panes = RustyUi.Pair(rail, work, split, weight);
+        panes.RowDefinitions[0].Height = new GridLength(.85, GridUnitType.Star);
+        panes.RowDefinitions[1].Height = new GridLength(0);
+        panes.SizeChanged += (_, args) =>
+        {
+            bool stacked = args.NewSize.Width < split;
+            panes.ColumnDefinitions[0].MinWidth = stacked ? 0 : minRailWidth;
+            panes.ColumnDefinitions[0].MaxWidth = stacked ? double.PositiveInfinity : 430;
+            panes.RowDefinitions[1].Height = stacked ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        };
+        return panes;
+    }
+
+    private static Grid ListHeader(Grid cells)
+    {
+        cells.Padding = new Thickness(12, 4, 14, 4);
+        return cells;
     }
 
     private static ComboBox Choice(string title, params string[] items) => new()
     {
-        Header = title, ItemsSource = items, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+        Header = title, ItemsSource = items, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0
     };
 
     private static NumberBox Number(string title, double min, double max, double value) => new()
     {
-        Header = title, Minimum = min, Maximum = max, Value = value,
+        Header = title, Minimum = min, Maximum = max, Value = value, MinWidth = 0,
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
     };
 
@@ -197,8 +225,8 @@ public sealed partial class MainWindow
         {
             var host = new Grid();
             var commands = page == Desk.Printers
-                ? Strip(ActionButton("Refresh", RefreshDevicesAsync, true))
-                : Strip(ActionButton("Preview", ReviewAsync, true), ActionButton("Export PDF…", ExportPdfAsync),
+                ? RustyUi.Toolbar(ActionButton("Refresh", RefreshDevicesAsync, true))
+                : RustyUi.Toolbar(ActionButton("Preview", ReviewAsync, true), ActionButton("Export PDF…", ExportPdfAsync),
                     ActionButton("Print…", PrintAsync));
             AddPage(title, glyph, host, () => ShowDeskAsync(page, host), commands);
         }
@@ -273,6 +301,7 @@ public sealed partial class MainWindow
     private void BuildDocumentControls()
     {
         AutomationProperties.SetName(sources, "Source documents in print order");
+        sources.Header = ListHeader(SourceRow("File", "Pages", true));
         var up = IconButton("\uE74A", "Move file earlier");
         var down = IconButton("\uE74B", "Move file later");
         var remove = IconButton("\uE74D", "Remove file from layout");
@@ -288,18 +317,18 @@ public sealed partial class MainWindow
         }
         sources.SelectionChanged += (_, _) => UpdateSelection();
         UpdateSelection();
-        var add = Strip(ActionButton("Open…", () => OpenDocumentsAsync(false), true),
-            ActionButton("Add…", () => OpenDocumentsAsync(true)), up, down, remove);
-        documentControls.Children.Add(Heading("Documents"));
-        documentControls.Children.Add(add);
-        documentControls.Children.Add(sourceCount);
+        var open = ActionButton("Open…", () => OpenDocumentsAsync(false));
+        var append = ActionButton("Add…", () => OpenDocumentsAsync(true));
+        ToolTipService.SetToolTip(open, "Replace the file list (Ctrl+O)");
+        ToolTipService.SetToolTip(append, "Append files (Ctrl+Shift+O)");
+        documentControls.Children.Add(Row(Heading("Documents"), new Grid(), sourceCount));
+        documentControls.Children.Add(RustyUi.Toolbar(open, append, Strip(up, down, remove)));
         documentControls.Children.Add(sources);
-        documentControls.Children.Add(Note("Drop PDFs or images to append. Up to 64 files, 128 MiB and 256 pages. Open one CSV separately for labels."));
+        documentControls.Children.Add(Note("Drop PDFs or images to append. Up to 64 files, 128 MiB and 256 pages. Open a CSV separately for labels."));
         documentControls.Children.Add(range);
         documentControls.Children.Add(Note("Numbered across files. Use commas or ranges, e.g. 1,3-6,9,8-7."));
-        documentControls.Children.Add(Pair(paper, margin));
-        pagesControls.Children.Add(nup);
-        pagesControls.Children.Add(duplex);
+        documentControls.Children.Add(RustyUi.Cells((paper, 1), (margin, 1)));
+        pagesControls.Children.Add(RustyUi.Cells((nup, 1), (duplex, 1.68)));
         pagesControls.Children.Add(Note("Two-up uses landscape. Pages fit inside each slot without cropping; the margin applies to every slot."));
         bookletControls.Children.Add(binding);
         bookletControls.Children.Add(fold);
@@ -308,6 +337,9 @@ public sealed partial class MainWindow
         documentControls.Children.Add(bookletControls);
         Watch(range, paper, margin, nup, duplex, binding, fold);
     }
+
+    private static Grid SourceRow(string file, string pages, bool header = false) =>
+        RustyUi.Cells((RustyUi.Cell(file, muted: header), 2.5), (RustyUi.Cell(pages, numeric: true, muted: header), 1));
 
     private Task OpenDocumentsAsync(bool append) => RunAsync("Opening documents…", async () =>
     {
@@ -375,9 +407,19 @@ public sealed partial class MainWindow
         range.Text = "";
         sources.Items.Clear();
         foreach (var file in updated.GetProperty("files").EnumerateArray())
-            sources.Items.Add($"p. {file.GetProperty("first")}–{file.GetProperty("last")}   {file.GetProperty("name")}");
+        {
+            int start = file.GetProperty("first").GetInt32(), end = file.GetProperty("last").GetInt32();
+            string pages = start == end ? $"{start}" : $"{start}–{end}";
+            string name = file.GetProperty("name").GetString() ?? "";
+            var row = SourceRow(name, pages);
+            AutomationProperties.SetName(row, $"{name}, pages {pages}");
+            sources.Items.Add(row);
+        }
+        sources.Visibility = ShowIf(sources.Items.Count > 0);
         sources.SelectedIndex = Math.Min(selected, sources.Items.Count - 1);
-        sourceCount.Text = $"{sources.Items.Count} files  ·  {updated.GetProperty("count")} pages";
+        int count = updated.GetProperty("count").GetInt32();
+        string files = sources.Items.Count == 1 ? "1 file" : $"{sources.Items.Count} files";
+        sourceCount.Text = count == 0 ? "No files" : $"{files} · {(count == 1 ? "1 page" : $"{count} pages")}";
         if (sources.SelectedItem != null) sources.ScrollIntoView(sources.SelectedItem);
         InvalidateProof(false);
         if (sources.Items.Count > 0 && desk is Desk.Booklet or Desk.Pages) await RenderLayoutAsync();
@@ -388,16 +430,15 @@ public sealed partial class MainWindow
         settingsScroll.Content = Column(documentControls, labelControls, Heading("Output"), pdfName,
             Note("Export creates a new 300 dpi PDF. Print at actual size, one PDF page per side. Text is not searchable."),
             BuildPrinterPicker());
-        sheets.ColumnDefinitions.Add(new() { Width = new GridLength(318) });
-        sheets.ColumnDefinitions.Add(new());
-        sheets.Children.Add(settingsScroll);
+        var settings = Card(settingsScroll);
+        settings.Padding = new Thickness(0);
         var preview = new Grid();
         proofControls.RowDefinitions.Add(new() { Height = GridLength.Auto });
         proofControls.RowDefinitions.Add(new());
         proofControls.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        proofControls.RowDefinitions.Add(new() { Height = GridLength.Auto });
         AutomationProperties.SetName(proof, "Preview of the selected physical side");
         AutomationProperties.SetName(jump, "Side number, press Enter to go");
+        ToolTipService.SetToolTip(jump, "Enter a side number and press Enter");
         viewport.Content = proof;
         viewport.SizeChanged += (_, _) => SizeProof();
         backSide.Click += async (_, _) => await GuardAsync(() => SideAsync(side - 1));
@@ -414,31 +455,45 @@ public sealed partial class MainWindow
         smaller.Click += (_, _) => { zoom = Math.Max(1, zoom / 1.4); SizeProof(); };
         larger.Click += (_, _) => { zoom = Math.Min(5, zoom * 1.4); SizeProof(); };
         fit.Click += (_, _) => { zoom = 1; SizeProof(); };
-        step.VerticalAlignment = VerticalAlignment.Center;
-        var controls = Row(Strip(backSide, jump, step, nextSide), new Grid(), Strip(smaller, fit, larger));
-        Grid.SetRow(viewport, 1);
-        Grid.SetRow(legend, 2);
-        breakdown.Content = new ScrollViewer { MaxHeight = 108, Content = sideFiles };
-        var stockDetails = Column(stockSummary, breakdown);
-        Grid.SetRow(stockDetails, 3);
+        zoomValue.MinWidth = 48;
+        ToolTipService.SetToolTip(zoomValue, "Zoom relative to fit sheet");
+        var magnification = Strip(smaller, zoomValue, fit, larger);
+        magnification.HorizontalAlignment = HorizontalAlignment.Right;
+        var controls = RustyUi.Pair(Strip(backSide, jump, step, nextSide), magnification, 400, 1.1);
+        var sheet = RustyUi.Inset(viewport);
+        sheet.Padding = new Thickness(6);
+        Grid.SetRow(sheet, 1);
+        AutomationProperties.SetName(breakdown, "Source pages on this side");
+        ToolTipService.SetToolTip(breakdown, "Source pages on this side");
+        breakdown.Flyout = new Flyout
+        {
+            Content = new ScrollViewer
+            {
+                Width = 270, MaxHeight = 242,
+                Content = Column(Heading("Source pages on this side"), sideFiles)
+            }
+        };
+        var summary = Column(legend, stockSummary);
+        summary.Spacing = 3;
+        var stockDetails = FieldAction(new ScrollViewer { Content = summary, MaxHeight = 86 }, breakdown);
+        breakdown.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(stockDetails, 2);
         proofControls.Children.Add(controls);
-        proofControls.Children.Add(viewport);
-        proofControls.Children.Add(legend);
+        proofControls.Children.Add(sheet);
         proofControls.Children.Add(stockDetails);
-        emptyProof.Children.Add(new FontIcon { Glyph = "\uE7C3", FontSize = 54 });
-        emptyProof.Children.Add(Heading("Review the sheets"));
-        emptyProof.Children.Add(hint);
-        emptyProof.Children.Add(ActionButton("Build preview", ReviewAsync, true));
+        hint.TextAlignment = TextAlignment.Center;
+        var rebuild = ActionButton("Build preview", ReviewAsync);
+        rebuild.HorizontalAlignment = HorizontalAlignment.Center;
+        preparing.Children.Add(hint);
+        preparing.Children.Add(rebuild);
         preview.Children.Add(emptyProof);
         preview.Children.Add(proofControls);
-        var frame = Card(preview);
-        frame.Padding = new(12);
-        Grid.SetColumn(frame, 1);
-        sheets.Children.Add(frame);
+        sheets = WorkArea(settings, preview, 334, .60);
     }
 
     private void SizeProof()
     {
+        zoomValue.Text = $"{zoom:P0}";
         if (proof.Source is not BitmapImage bitmap || bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) return;
         if (viewport.ActualWidth <= 0 || viewport.ActualHeight <= 0) return;
         double ratio = Math.Min(viewport.ActualWidth / bitmap.PixelWidth, viewport.ActualHeight / bitmap.PixelHeight);
@@ -453,6 +508,40 @@ public sealed partial class MainWindow
         _ => false
     };
 
+    private StackPanel StartLayout()
+    {
+        Border message;
+        Button action;
+        if (desk != Desk.Labels)
+        {
+            message = RustyUi.Empty("\uE8A5", "Drop PDFs or images here", desk == Desk.Booklet
+                ? "Preview the front and back of each folded sheet before printing."
+                : "Arrange files and check each printed side. Source files are never changed.");
+            action = ActionButton("Open files…", () => OpenDocumentsAsync(false), true);
+        }
+        else if (labelMode.SelectedIndex == 1 && header.Items.Count == 0)
+        {
+            message = RustyUi.Empty("\uE8EC", "Choose a CSV", "Use a UTF-8 file with unique column names to build the label template.");
+            action = ActionButton("Open CSV…", OpenCsvAsync, true);
+        }
+        else
+        {
+            bool merge = labelMode.SelectedIndex == 1;
+            message = RustyUi.Empty("\uE8EC", merge ? "Compose a template" : "Enter label text", merge
+                ? "Insert fields from the CSV or type their names in braces."
+                : "Separate labels with a blank line. The sheet preview updates as you type.");
+            action = ActionButton(merge ? "Edit template" : "Write labels", () =>
+            {
+                (merge ? template : manual).Focus(FocusState.Keyboard);
+                return Task.CompletedTask;
+            }, true);
+        }
+        action.HorizontalAlignment = HorizontalAlignment.Center;
+        var prompt = Column(message, action);
+        prompt.MaxWidth = 390;
+        return prompt;
+    }
+
     private void InvalidateProof(bool schedule = true)
     {
         proofVersion++;
@@ -461,10 +550,14 @@ public sealed partial class MainWindow
         proof.Source = null;
         proofControls.Visibility = Visibility.Collapsed;
         emptyProof.Visibility = Visibility.Visible;
-        hint.Text = PreviewAvailable ? "Preparing the new layout…" : desk == Desk.Labels
-            ? "Enter label text or choose a CSV. Blue guides appear only in the preview."
-            : "Open or drop PDFs and images. Sources are never changed.";
-        if (schedule && PreviewAvailable) layoutClock.Start();
+        if (!PreviewAvailable)
+        {
+            emptyProof.Content = StartLayout();
+            return;
+        }
+        hint.Text = "Preparing the new layout…";
+        emptyProof.Content = preparing;
+        if (schedule) layoutClock.Start();
     }
 
     private async Task UpdateLayoutProofAsync()
@@ -500,7 +593,13 @@ public sealed partial class MainWindow
     private async Task RenderLayoutAsync()
     {
         InvalidateProof(false);
-        await RenderLayoutVersionAsync(proofVersion);
+        int version = proofVersion;
+        try { await RenderLayoutVersionAsync(version); }
+        catch (Exception error) when (error is PreviewException or InvalidOperationException)
+        {
+            if (version == proofVersion) hint.Text = error.Message;
+            throw;
+        }
     }
 
     private async Task RenderLayoutVersionAsync(int version)
@@ -553,10 +652,17 @@ public sealed partial class MainWindow
         backSide.IsEnabled = side > 0;
         nextSide.IsEnabled = side + 1 < sides;
         legend.Text = info.GetProperty("legend").GetString() ?? "";
-        stockSummary.Text = $"{info.GetProperty("sheets")} sheets  ·  {info.GetProperty("stock")}";
+        int count = info.GetProperty("sheets").GetInt32();
+        stockSummary.Text = $"{(count == 1 ? "1 sheet" : $"{count} sheets")} · {info.GetProperty("stock")}";
         var slots = info.GetProperty("slots");
         breakdown.Visibility = ShowIf(slots.GetArrayLength() > 0);
-        sideFiles.Text = string.Join(Environment.NewLine, slots.EnumerateArray().Select((slot, i) => $"{i + 1}.  {slot}"));
+        sideFiles.Children.Clear();
+        foreach (var slot in slots.EnumerateArray())
+        {
+            var source = new TextBlock { Text = slot.GetString() ?? "", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            var number = RustyUi.Cell($"{sideFiles.Children.Count + 1}", numeric: true, muted: true);
+            sideFiles.Children.Add(RustyUi.Cells((number, 1), (source, 8)));
+        }
         reviewedDesk = page;
         reviewedSettings = settings;
         emptyProof.Visibility = Visibility.Collapsed;
